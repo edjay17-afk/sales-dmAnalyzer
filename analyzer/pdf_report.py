@@ -1,22 +1,23 @@
 """A4 PDF of the analysis: overview, top BM, low wastage, top selling, order suggestions (any categories)."""
 import io
+from datetime import date
 from html import escape
 
 from reportlab.lib import colors
 from reportlab.lib.enums import TA_RIGHT
 from reportlab.lib.pagesizes import A4
 from reportlab.lib.styles import ParagraphStyle
-from reportlab.platypus import (BaseDocTemplate, CondPageBreak, Frame, Image, KeepTogether, PageBreak, PageTemplate, Paragraph, Spacer, Table, TableStyle)
+from reportlab.platypus import (SimpleDocTemplate, BaseDocTemplate, CondPageBreak, Frame, Image, KeepTogether, PageBreak, PageTemplate, Paragraph, Spacer, Table, TableStyle)
 
 from . import viewmodel
 from .analysis import _pct
 from .charts import COLORS, daily_chart, weekday_chart
 
-NAVY = colors.HexColor('#1f2937')
-GRAY = colors.HexColor('#6b7280')
-LINE = colors.HexColor('#e5e7eb')
-ZEBRA = colors.HexColor('#f6f7f9')
-TOTAL_BG = colors.HexColor('#eef0f3')
+NAVY = colors.HexColor('#163e69')
+GRAY = colors.HexColor('#526d82')
+LINE = colors.HexColor('#d9e5ee')
+ZEBRA = colors.HexColor('#f7fafc')
+TOTAL_BG = colors.HexColor('#edf5fc')
 ACT_COL = {'INCREASE': '#2f9e44', 'HOLD': '#4b5563', 'TRIM': '#d9480f', 'CUT': '#c92a2a', 'PAUSE': '#7048e8'}
 W_PAGE = A4[0] - 72
 APPENDIX_MAX = 250
@@ -26,19 +27,19 @@ def _st(name, **kw):
     return ParagraphStyle(name, fontName=kw.pop('fontName', 'Helvetica'), **kw)
 
 
-sTitle = _st('t', fontName='Helvetica-Bold', fontSize=21, leading=25, textColor=colors.HexColor('#111827'))
+sTitle = _st('t', fontName='Helvetica-Bold', fontSize=21, leading=25, textColor=colors.HexColor('#133b68'))
 sSub = _st('s', fontSize=8.3, leading=11.5, textColor=GRAY)
-sH = _st('h', fontName='Helvetica-Bold', fontSize=11.5, leading=15, textColor=colors.HexColor('#111827'), spaceBefore=9, spaceAfter=4, keepWithNext=True)
-sH2 = _st('h2', fontName='Helvetica-Bold', fontSize=9.5, leading=12, spaceBefore=6, spaceAfter=3, keepWithNext=True)
-sB = _st('b', fontSize=8, leading=11, textColor=colors.HexColor('#374151'))
-sBul = _st('bul', fontSize=8.2, leading=11.4, textColor=colors.HexColor('#1f2937'), leftIndent=9, bulletIndent=0, spaceAfter=3)
+sH = _st('h', fontName='Helvetica-Bold', fontSize=11.5, leading=15, textColor=colors.HexColor('#133b68'), spaceBefore=9, spaceAfter=4, keepWithNext=True)
+sH2 = _st('h2', textColor=NAVY, fontName='Helvetica-Bold', fontSize=9.5, leading=12, spaceBefore=6, spaceAfter=3, keepWithNext=True)
+sB = _st('b', fontSize=8, leading=11, textColor=colors.HexColor('#183957'))
+sBul = _st('bul', fontSize=8.2, leading=11.4, textColor=colors.HexColor('#163e69'), leftIndent=9, bulletIndent=0, spaceAfter=3)
 sSm = _st('sm', fontSize=7, leading=9.2, textColor=GRAY)
-sCell = _st('c', fontSize=7.2, leading=8.8)
-sCellR = _st('cr', fontSize=7.2, leading=8.8, alignment=TA_RIGHT)
-sHead = _st('hd', fontName='Helvetica-Bold', fontSize=7.2, leading=8.8, textColor=colors.white)
-sHeadR = _st('hdr', fontName='Helvetica-Bold', fontSize=7.2, leading=8.8, textColor=colors.white, alignment=TA_RIGHT)
+sCell = _st('c', textColor=NAVY, fontSize=7.2, leading=8.8)
+sCellR = _st('cr', textColor=NAVY, fontSize=7.2, leading=8.8, alignment=TA_RIGHT)
+sHead = _st('hd', fontName='Helvetica-Bold', fontSize=7.2, leading=8.8, textColor=NAVY)
+sHeadR = _st('hdr', fontName='Helvetica-Bold', fontSize=7.2, leading=8.8, textColor=NAVY, alignment=TA_RIGHT)
 sKl = _st('kl', fontSize=7, leading=9, textColor=GRAY)
-sKv = _st('kv', fontName='Helvetica-Bold', fontSize=14.5, leading=18, textColor=colors.HexColor('#111827'))
+sKv = _st('kv', fontName='Helvetica-Bold', fontSize=14.5, leading=18, textColor=colors.HexColor('#133b68'))
 sKs = _st('ks', fontSize=6.8, leading=8.5, textColor=GRAY)
 
 php = viewmodel.php
@@ -63,7 +64,7 @@ def numw(count):
     return max(18.0, 10 + 4.3 * len(str(count)))
 
 
-def tbl(data, widths, aligns, total_row=False, tight=False):
+def tbl(data, widths, aligns, total_row=False, tight=False, bands=None):
     out = []
     for ri, r in enumerate(data):
         row = []
@@ -74,13 +75,28 @@ def tbl(data, widths, aligns, total_row=False, tight=False):
             else:
                 row.append(c)
         out.append(row)
-    t = Table(out, colWidths=widths, repeatRows=1)
+    if bands:
+        out.insert(0, out[0][:bands[0][0]] + [''] * (len(widths) - bands[0][0]))
+        for first, _, title, _ in bands:
+            out[0][first] = title
+    header = 1 if bands else 0
+    t = Table(out, colWidths=widths, repeatRows=header + 1)
     pad = 1.6 if tight else 2.6
     hpad = 3 if tight else 4
-    st = [('BACKGROUND', (0, 0), (-1, 0), NAVY), ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
+    st = [('BACKGROUND', (0, header), (-1, header), colors.HexColor('#e5f1fc')), ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
           ('TOPPADDING', (0, 0), (-1, -1), pad), ('BOTTOMPADDING', (0, 0), (-1, -1), pad),
           ('LEFTPADDING', (0, 0), (-1, -1), hpad), ('RIGHTPADDING', (0, 0), (-1, -1), hpad), ('LINEBELOW', (0, 1), (-1, -1), 0.3, LINE)]
-    st += [('BACKGROUND', (0, i), (-1, i), ZEBRA) for i in range(2, len(out), 2)]
+    if bands:
+        st.extend([('FONTNAME', (0, 0), (-1, 0), 'Helvetica-Bold'),
+                   ('FONTSIZE', (0, 0), (-1, 0), 7), ('LEADING', (0, 0), (-1, 0), 9),
+                   ('TEXTCOLOR', (0, 0), (-1, 0), colors.white), ('ALIGN', (0, 0), (-1, 0), 'CENTER'),
+                   ('BACKGROUND', (0, 0), (-1, 0), colors.HexColor('#e5f1fc'))])
+        for first, last, _, color in bands:
+            st.extend([('SPAN', (first, 0), (last, 0)),
+                       ('BACKGROUND', (first, 0), (last, 0), colors.HexColor(color))])
+        for i in range(bands[0][0]):
+            st.append(('SPAN', (i, 0), (i, 1)))
+    st += [('BACKGROUND', (0, i), (-1, i), ZEBRA) for i in range(header + 2, len(out), 2)]
     if total_row:
         st.append(('BACKGROUND', (0, len(out) - 1), (-1, len(out) - 1), TOTAL_BG))
     t.setStyle(TableStyle(st))
@@ -104,7 +120,7 @@ def build_pdf(A):
     order_total = sum(r['order'] for r in rows)
     cat_orders = {g: x for g, x in viewmodel.category_orders(A)}
 
-    # ------------------------------------------------------------ Page 1: Executive Summary & Unified Category Table
+    # Executive Summary & Unified Category Table
     ncal = A['n_cal']
     days_txt = f"{n} day{'s' if n != 1 else ''}" + ('' if n == ncal else f" (of {ncal} calendar days)")
     story += [
@@ -113,7 +129,7 @@ def build_pdf(A):
         Spacer(1, 6),
     ]
     head_title, head_sub = viewmodel.headline(A)
-    story.append(Paragraph(f"<b>{escape(head_title)}</b> {escape(head_sub)}", _st('v', fontName='Helvetica', fontSize=10.2, leading=13.5, textColor=colors.HexColor('#111827'))))
+    story.append(Paragraph(f"<b>{escape(head_title)}</b> {escape(head_sub)}", _st('v', fontName='Helvetica', fontSize=10.2, leading=13.5, textColor=colors.HexColor('#133b68'))))
     story.append(Spacer(1, 6))
 
     kp = viewmodel.kpis(A, order_total)
@@ -121,7 +137,8 @@ def build_pdf(A):
     tiles = Table([cells], colWidths=[W_PAGE / 4] * 4)
     tiles.setStyle(TableStyle([
         ('BOX', (0, 0), (-1, -1), 0.5, LINE), ('INNERGRID', (0, 0), (-1, -1), 0.5, LINE),
-        ('BACKGROUND', (0, 0), (-1, -1), colors.HexColor('#f9fafb')),
+        ('BACKGROUND', (0, 0), (-1, -1), colors.HexColor('#edf5fc')),
+        ('BACKGROUND', (0, 0), (1, 0), colors.HexColor('#e7f6f3')),
         ('LEFTPADDING', (0, 0), (-1, -1), 7), ('TOPPADDING', (0, 0), (-1, -1), 5),
         ('BOTTOMPADDING', (0, 0), (-1, -1), 5), ('VALIGN', (0, 0), (-1, -1), 'TOP'),
     ]))
@@ -157,11 +174,11 @@ def build_pdf(A):
     for key, lbl, money in (('units', 'Units sold', False), ('sales', 'OR sales', True), ('bmu', 'BM units', False), ('bmc', 'BM cost', True)):
         f = (lambda v: php(v, 0)) if money else (lambda v: f"{v:,.0f}")
         cur = T[key]; pv = prev['T'][key] if prev else None; bl = base['T_wk'][key] * n / 7 if base else None
-        ch.append([lbl, f(cur), f(pv) if pv is not None else '-', f"{_pct(cur - pv, pv):+.1f}%" if pv else '-', f(bl) if bl is not None else '-'])
+        ch.append([lbl, f(cur), f(pv) if pv is not None else '-', f"{_pct(cur - pv, pv):+.1f}%" if A['comparable'] and pv and pv > 0 else '-', f(bl) if bl is not None else '-'])
     story.append(tbl(ch, [135, 95, 95, 70, 128], ['L', 'R', 'R', 'R', 'R'], tight=True))
-    story.append(PageBreak())
+    story.append(CondPageBreak(320))
 
-    # ------------------------------------------------------------ Page 2: Daily Trend & Key Takeaways
+    # Daily Trend & Key Takeaways
     story += [Paragraph('Daily sales &amp; bad merchandise', sH), Image(io.BytesIO(daily_chart(A)), width=W_PAGE, height=W_PAGE * 2.95 / 7.2)]
     dd = [['Date', 'Units sold', 'OR sales', 'BM units', 'BM cost', 'BM retail', 'BM % of sales']]
     for dy in A['daily']:
@@ -177,9 +194,9 @@ def build_pdf(A):
     story.append(Paragraph('Key takeaways', sH))
     for b in A['bullets']:
         story.append(Paragraph(b, sBul, bulletText='•'))
-    story.append(PageBreak())
+    story.append(CondPageBreak(135))
 
-    # ------------------------------------------------------------ Page 3: Wastage & Top Sellers
+    # Wastage & Top Sellers
     top_bm = sorted([r for r in rows if r['bm'] > 0], key=lambda r: (-r['bmcost'], -r['bm']))
     low = [r for r in rows if r['bm'] == 1]
     story.append(Paragraph('Top bad merchandise (top 15 by cost)', sH))
@@ -215,9 +232,9 @@ def build_pdf(A):
         for r in extra_sales:
             d.append([r['name'], catcell(r['group']), php(r['amt'], 0), f"{r['sold']:,.0f}", f"{r['days']}/{n}", f"{r['bm']:.0f}" if r['bm'] else '-'])
         story.append(tbl(d, [220, 100, 74, 46, 42, 41], ['L', 'L', 'R', 'R', 'R', 'R'], tight=True))
-    story.append(PageBreak())
+    story.append(CondPageBreak(285))
 
-    # ------------------------------------------------------------ Page 4: Actionable 7-Day Order Guide
+    # Actionable 7-Day Order Guide
     story.append(Paragraph('7-day order action plan', sH))
     story.append(Paragraph(
         "<b>Actions:</b> <b>PAUSE</b> = 0 sold with BM (check before ordering). <b>CUT</b> = 25%+ waste (-30%). "
@@ -592,4 +609,118 @@ def build_par_pdf(A):
     doc = BaseDocTemplate(buf, pagesize=A4, leftMargin=36, rightMargin=36, topMargin=36, bottomMargin=40, title=title)
     doc.addPageTemplates([PageTemplate(id='p', frames=[Frame(36, 40, A4[0] - 72, A4[1] - 76, leftPadding=0, rightPadding=0, topPadding=0, bottomPadding=0)], onPage=footer)])
     doc.build(story)
+    return buf.getvalue()
+
+
+def _comparison_dates(data):
+    """Keep dates short under each metric. Full dates appear in the overview."""
+    periods = (data['previous'], data['current'])
+    years = {p[key][:4] for p in periods for key in ('start', 'end')}
+    labels = {}
+    for period in periods:
+        start, end = (date.fromisoformat(period[k]) for k in ('start', 'end'))
+        if len(years) > 1:
+            label = f'{start:%m/%d/%y}'
+            if start != end:
+                label += f'\n{end:%m/%d/%y}'
+        else:
+            label = f'{start:%b} {start.day}'
+            if start != end:
+                label += '\u2013' + (f'{end:%b} ' if start.month != end.month else '') + str(end.day)
+        labels[period['label']] = label
+    return labels
+
+
+def _comparison_table(table, dates=None):
+    widths = {
+        (5, 1): [135, 100, 100, 100, 88],
+        (5, 2): [190, 75, 86, 86, 86],
+        (7, 1): [115, 68, 68, 68, 68, 68, 68],
+        (7, 2): [155, 83, 55, 60, 55, 60, 55],
+        (8, 2): [65, 65, 66, 66, 66, 65, 65, 65],
+    }
+    if table['headings'][:2] == ['Product', 'Code']:
+        widths[8, 2] = [129, 52, 52, 52, 46, 64, 64, 64]
+    n = len(table['headings'])
+    left = table['text_columns']
+    bands = None
+    if n - left == 6:
+        units = table['headings'][left].startswith('Units')
+        bands = [(left, left + 2, 'BM units' if units else 'OR sales (PHP)', '#19589f'),
+                 (left + 3, left + 5, 'BM cost (PHP)', '#0c716e')]
+    headers = []
+    for i, heading in enumerate(table['headings']):
+        metric, _, period = heading.partition('\n')
+        if period and dates:
+            period = dates[period]
+        if bands and i >= left:
+            lines = period.splitlines() or ['Change']
+        elif bands and period:
+            lines = ['Day ' + ('A' if i == 0 else 'B')]
+        else:
+            lines = [metric, *period.splitlines()]
+        headers.append(Paragraph('<br/>'.join(escape(line) for line in lines),
+                                 sHead if i < left else sHeadR))
+    rows = [headers]
+    for values, tones in zip(table['rows'], table['tones']):
+        row = list(values)
+        for column, tone in tones.items():
+            color = '#167442' if tone == 'good' else '#be2630'
+            row[column] = Paragraph(col(row[column], color), sCellR)
+        rows.append(row)
+    result = tbl(rows, widths[n, left], 'L' * left + 'R' * (n - left),
+                 tight=bool(bands), bands=bands)
+    fills = {'good': colors.HexColor('#e6f5ed'), 'bad': colors.HexColor('#ffeee9')}
+    result.setStyle(TableStyle([
+        ('BACKGROUND', (col, ri), (col, ri), fills[tone])
+        for ri, tones in enumerate(table['tones'], 2 if bands else 1)
+        for col, tone in tones.items()
+    ]))
+    return result
+
+
+def build_comparison_pdf(data, comparison):
+    buf = io.BytesIO()
+    doc = SimpleDocTemplate(buf, pagesize=A4, title='Period comparison',
+                            leftMargin=30, rightMargin=30, topMargin=36, bottomMargin=36)
+    scope = ' / '.join([data['store'] or 'All stores',
+                        ', '.join(data['scope_list']) or 'All categories'])
+    cards = []
+    for i in (0, 1, 2):
+        label, _, value, delta, change = comparison['rows'][i]
+        color = {'good': '#087657', 'bad': '#aa302a'}.get(comparison['tones'][i].get(3), '#526d82')
+        cards.append([Paragraph(escape(label + ' | ' + data['current']['label']), sKl),
+                      Paragraph(value, sKv), Paragraph(col(f'{delta}   ({change})', color), sB)])
+    summary = Table([cards], colWidths=[W_PAGE / 3] * 3)
+    summary.setStyle(TableStyle([
+        ('BACKGROUND', (0, 0), (-1, -1), TOTAL_BG),
+        ('BACKGROUND', (2, 0), (2, 0), colors.HexColor('#e7f6f3')),
+        ('INNERGRID', (0, 0), (-1, -1), 3, colors.white),
+        ('LEFTPADDING', (0, 0), (-1, -1), 8),
+        ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
+    ]))
+    story = [Paragraph('Period comparison', sTitle), Paragraph(escape(scope), sSub),
+             Spacer(1, 4), Paragraph(escape(comparison['coverage']), sB), Spacer(1, 5), summary,
+             Paragraph(escape(comparison['summary']), sH), Spacer(1, 6),
+             *[Paragraph(escape(line), sBul, bulletText='-') for line in comparison['findings']],
+             _comparison_table(comparison), Spacer(1, 8), Paragraph(escape(comparison['note']), sSub)]
+    dates = _comparison_dates(data)
+    for section in comparison['sections']:
+        heading = Paragraph(escape(section['title']), sH)
+        if len(section['rows']) > 10:
+            # Let long tables start on the current page and repeat their header after a split.
+            story.append(CondPageBreak(110))
+            heading.keepWithNext = False
+        story.extend([heading, _comparison_table(section, dates)])
+        if section['note']:
+            story.append(Paragraph(escape(section['note']), sSub))
+    def footer(canvas, doc):
+        canvas.saveState()
+        canvas.setFont('Helvetica', 7)
+        canvas.setFillColor(GRAY)
+        canvas.drawString(36, 20, f"{data['previous']['label']} vs {data['current']['label']}  |  PHP")
+        canvas.drawRightString(A4[0] - 36, 20, f'Page {doc.page}')
+        canvas.restoreState()
+
+    doc.build(story, onFirstPage=footer, onLaterPages=footer)
     return buf.getvalue()

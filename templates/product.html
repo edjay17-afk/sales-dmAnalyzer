@@ -32,7 +32,8 @@
   </form>
 </div>
 
-<div class="ledger">
+<div class="overview-grid">
+<div class="balance product-balance">
   <div class="fig">
     <div class="l">Units sold ({{ D.days }}d)</div>
     <div class="v">{{ D.tot_units|n }}</div>
@@ -60,6 +61,8 @@
   </div>
 </div>
 
+  {% include '_heatmap.html' %}
+</div>
 <div class="charts" style="margin-top:20px">
   <div class="chartbox">
     <div class="charthead">

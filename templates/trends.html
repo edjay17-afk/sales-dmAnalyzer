@@ -1,7 +1,10 @@
 {% extends "base.html" %}
-{% block title %}Multi-Week Trends — BM &amp; Sales Analyzer{% endblock %}
+{% block title %}{{ 'Compare weeks' if comparison else 'Multi-Week Trends' }} — BM &amp; Sales Analyzer{% endblock %}
 
 {% block header_actions %}
+{% if not comparison %}
+<a class="btn sm" href="{{ url_for('compare', end=T.end, cat=T.scope_list, store=store) }}">Compare weeks</a>
+{% endif %}
 <a class="btn quiet sm" href="{{ url_for('report', end=T.end, cat=T.scope_list, store=store) }}">Back to report</a>
 {% endblock %}
 
@@ -13,8 +16,14 @@
       <span class="sep">/</span>
       <span class="scope">{{ T.scope_label }}</span>
     </div>
+    {% if comparison %}
+    <h1>Weekly comparison</h1>
+    <p class="verdict-sub">Changes show the recent period (B) minus the baseline (A).</p>
+    <p class="verdict-sub">{{ comparison.coverage }}</p>
+    {% else %}
     <h1>Last {{ T.buckets|length }} rolling weeks</h1>
     <p class="verdict-sub">7-day blocks ending {{ T.end|dfmt }}. Click any week in the table below to open its full report.</p>
+    {% endif %}
   </div>
 
   <form class="filterbar" method="get" id="tf">
@@ -26,12 +35,19 @@
       </select>
     </label>
     {% endif %}
+    {% if not comparison %}
     <label>Weeks
       <select name="weeks">
         {% for w in [4, 8, 12, 16, 26] %}<option value="{{ w }}" {{ 'selected' if T.weeks == w }}>{{ w }} weeks</option>{% endfor %}
       </select>
     </label>
     <label>End date<input type="date" name="end" value="{{ T.end }}" min="{{ cov.or_min }}" max="{{ cov.or_max }}"></label>
+    {% else %}
+      {% if store and stores|length <= 1 %}<input type="hidden" name="store" value="{{ store }}">{% endif %}
+      {% with ranges=[T.current, T.previous] %}
+        {% include '_comparison_dates.html' %}
+      {% endwith %}
+    {% endif %}
     <div class="catpick">
       <span class="lbl">Categories</span>
       <details class="catbox" id="catbox">
@@ -51,9 +67,70 @@
       </details>
     </div>
     <button class="btn quiet" type="submit">Update</button>
+    {% if comparison %}
+    <button class="btn" type="submit" formaction="{{ url_for('compare_pdf') }}">Download PDF</button>
+    {% endif %}
   </form>
 </div>
 
+{% if comparison %}
+<div class="overview-grid">
+  <div class="balance">
+    {% for i in [0,2,1] %}
+      {% set row = comparison.rows[i] %}
+      <div>
+        <span>{{ row[0] }}{% if loop.first %} &middot; {{ T.current.label }}{% endif %}</span>
+        <strong>{{ row[2] }}</strong>
+        {% if row[4] != 'N/A' %}<small class="{{ comparison.tones[i].get(4,'') }}">{{ row[4] }} vs {{ T.previous.label }}</small>{% endif %}
+      </div>
+    {% endfor %}
+  </div>
+  {% include '_heatmap.html' %}
+</div>
+<section class="panel comparison-panel">
+  <h2>{{ comparison.summary }}</h2>
+  {% if comparison.findings %}
+    <ul class="points">{% for finding in comparison.findings %}<li>{{ finding }}</li>{% endfor %}</ul>
+  {% endif %}
+  {% macro comparison_table(table) %}
+  <div class="tblwrap">
+    <table class="tbl">
+      <thead><tr>{% for heading in table.headings %}<th class="{{ 'r' if loop.index0 >= table.text_columns }}">{{ heading.splitlines()|join('<br>'|safe) }}</th>{% endfor %}</tr></thead>
+      <tbody>
+      {% for row in table.rows %}
+        {% set tones = table.tones[loop.index0] %}
+        <tr>{% for value in row %}
+          <td class="{{ 'r' if loop.index0 >= table.text_columns }}">{% if loop.index0 in tones %}<span class="delta {{ tones[loop.index0] }}">{{ value }}</span>{% else %}{{ value }}{% endif %}</td>
+        {% endfor %}</tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% endmacro %}
+  {{ comparison_table(comparison) }}
+  <p class="note">{{ comparison.note }}</p>
+  </section>
+  {% for section in comparison.sections %}
+    <section class="panel comparison-panel" data-breakdown>
+    <div class="breakdown-head">
+      <h3 class="sub-h">{{ section.title }}</h3>
+      <input type="search" placeholder="Filter rows" aria-label="Filter {{ section.title }}">
+    </div>
+    {{ comparison_table(section) }}
+    <p class="note" role="status" hidden>No matching rows. Try a different search.</p>
+    {% if section.note %}<p class="note">{{ section.note }}</p>{% endif %}
+  </section>
+  {% endfor %}
+{% else %}
+{% if T.buckets %}
+{% set latest = T.buckets[-1] %}
+<div class="ledger trend-ledger">
+  <div class="fig"><div class="l">Latest week</div><div class="v">{{ latest.label }}</div><div class="s">{{ latest.or_days }} of 7 sales days</div></div>
+  <div class="fig"><div class="l">OR sales</div><div class="v">{{ latest.sales_total|php }}</div></div>
+  <div class="fig"><div class="l">Units sold</div><div class="v">{{ latest.units|n }}</div></div>
+  <div class="fig"><div class="l">BM cost</div><div class="v">{{ latest.bmc_total|php }}</div><div class="s">{{ latest.bmu|n }} units written off</div></div>
+</div>
+{% endif %}
 <div class="charts">
   <div class="chartbox">
     <div class="charthead">
@@ -124,12 +201,57 @@
   </table>
 </div>
 {% endif %}
+{% endif %}
 {% endblock %}
 
 {% block scripts %}
 <script>
 (function () {
   var boxes = document.querySelectorAll('#catlist input[type=checkbox]'), sum = document.getElementById('catsum'), catbox = document.getElementById('catbox');
+  {% if comparison %}
+  var form = document.getElementById('tf');
+  document.querySelectorAll('[data-breakdown]').forEach(panel => {
+    const body = panel.querySelector('tbody');
+    const rows = Array.from(body.rows);
+    const empty = panel.querySelector('[role=status]');
+    panel.querySelector('input[type=search]').addEventListener('input', event => {
+      const query = event.target.value.toLowerCase().trim();
+      rows.forEach(row => row.hidden = !row.textContent.toLowerCase().includes(query));
+      empty.hidden = rows.some(row => !row.hidden);
+    });
+    const headers = panel.querySelectorAll('th');
+    const collator = new Intl.Collator(undefined, {numeric: true});
+    headers.forEach((header, index) => {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.append(...header.childNodes);
+      header.append(button);
+      const numeric = header.classList.contains('r');
+      const value = row => {
+        const text = row.cells[index].textContent.trim();
+        return numeric ? Number(text.replace(/[, %]|pp/g, '')) : text;
+      };
+      button.addEventListener('click', () => {
+        const previous = header.getAttribute('aria-sort');
+        const ascending = previous ? previous === 'descending' : !numeric;
+        headers.forEach(th => th.removeAttribute('aria-sort'));
+        header.setAttribute('aria-sort', ascending ? 'ascending' : 'descending');
+        rows.sort((a, b) => {
+          const x = value(a), y = value(b);
+          if (Number.isNaN(x) || Number.isNaN(y)) return Number.isNaN(x) - Number.isNaN(y);
+          return (ascending ? 1 : -1) * (numeric ? x - y : collator.compare(x, y));
+        });
+        body.append(...rows);
+      });
+    });
+  });
+  form.addEventListener('formdata', function (event) {
+    // All categories should include products that only appear in the new ranges.
+    if (Array.from(boxes).every(function (box) { return box.checked; })) {
+      event.formData.delete('cat');
+    }
+  });
+  {% endif %}
   function summary() {
     var on = Array.prototype.filter.call(boxes, function (b) { return b.checked; }).map(function (b) { return b.value; });
     sum.textContent = !on.length ? 'None selected' : on.length === boxes.length ? 'All categories' : on.length <= 2 ? on.join(', ') : on.length + ' categories';

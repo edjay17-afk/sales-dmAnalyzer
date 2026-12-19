@@ -25,6 +25,7 @@ from analyzer import analysis, charts_svg, db, viewmodel
 from analyzer.parsers import ParseError, parse_pdf
 from analyzer.pdf_report import (
     build_category_pdf,
+    build_comparison_pdf,
     build_fastmoving_pdf,
     build_par_pdf,
     build_pdf,
@@ -234,6 +235,9 @@ def home():
     end = _valid_date(request.args.get('end')) or dend
     return render_template(
         'index.html',
+        ranges=[dict(start=dstart, end=dend),
+                dict(start=(datetime.fromisoformat(dstart) - timedelta(days=7)).date().isoformat(),
+                     end=(datetime.fromisoformat(dstart) - timedelta(days=1)).date().isoformat())] if dstart else [],
         cov=db.coverage(con, store=store),
         start=start,
         end=end,
@@ -379,6 +383,7 @@ def report():
     return render_template('report.html', A=A, S=S, counts=counts, cov=db.coverage(con, store=store), maxes=maxes,
                            stores=db.stores(con), store=store,
                            head_title=head_title, head_sub=head_sub,
+                           heatmap=viewmodel.daily_heatmap(A['daily'], 'sales_total', 'bmc_total'),
                            kpis=viewmodel.kpis(A, order_total, net_order_total),
                            brief=viewmodel.order_brief(rows),
                            cat_orders=viewmodel.category_orders(A),
@@ -616,10 +621,38 @@ def product_page(code):
     return render_template(
         'product.html',
         D=D,
+        heatmap=viewmodel.daily_heatmap(D['daily'], 'amt', 'bmc'),
         store=store,
         daily_svg=charts_svg.product_daily_svg(D, 'Daily units sold & BM'),
         wk_svg=charts_svg.product_weekday_svg(D, 'Average units sold per weekday'),
     )
+
+
+@app.route('/compare', defaults={'pdf': False})
+@app.route('/compare.pdf', endpoint='compare_pdf', defaults={'pdf': True})
+def compare(pdf):
+    con = get_db()
+    store = _valid_store(con, request.args.get('store'))
+    try:
+        data = analysis.compare_weeks(
+            con, end=request.args.get('end'), start=request.args.get('start'),
+            previous_start=request.args.get('previous_start'),
+            previous_end=request.args.get('previous_end'),
+            scope=request.args.getlist('cat'), store=store,
+        )
+    except analysis.NoData as e:
+        flash(('err', str(e)))
+        return redirect(url_for('home'))
+    comparison = viewmodel.weekly_comparison(data)
+    if pdf:
+        return send_file(io.BytesIO(build_comparison_pdf(data, comparison)),
+                         mimetype='application/pdf', as_attachment=True,
+                         download_name=(f"Comparison_{data['current']['start']}_to_{data['end']}"
+                                        f"_vs_{data['previous']['start']}_to_{data['previous']['end']}.pdf"))
+    heatmap = viewmodel.weekday_heatmap([(data[k]['label'], data[k]['daily'])
+                                        for k in ('previous', 'current')])
+    return render_template('trends.html', T=data, comparison=comparison, store=store, heatmap=heatmap,
+                           cov=db.coverage(con, store=store), stores=db.stores(con))
 
 
 @app.route('/trends')

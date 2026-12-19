@@ -10,7 +10,7 @@ import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import app as flask_app
-from analyzer import analysis, db
+from analyzer import analysis, db, viewmodel
 from analyzer.pdf_report import build_par_pdf
 
 
@@ -112,6 +112,85 @@ class UnitTests(unittest.TestCase):
         pdf = build_par_pdf(A2)
         self.assertTrue(pdf.startswith(b'%PDF'))
 
+    def test_heatmap_averages_and_missing_sales(self):
+        sales, bm = viewmodel.weekday_heatmap([
+            ('Older', {'2026-10-05': {'sales': 60, 'bmc': 10}}),
+            ('Recent', {'2026-10-12': {'sales': 100, 'bmc': 20},
+                        '2026-10-19': {'sales': 60, 'bmc': 10},
+                        '2026-10-20': {'sales': None, 'bmc': 25},
+                        '2026-10-21': {'sales': 0, 'bmc': 0}}),
+        ])
+        self.assertEqual(sales['table'][1][1][0][0], '80')
+        self.assertEqual(sales['table'][2][1][0][:2], ('+20', 'good'))
+        self.assertEqual(bm['table'][2][1][0][:2], ('+5', 'bad'))
+        self.assertEqual(sales['table'][1][1][1][0], '-')
+        self.assertEqual(sales['table'][1][1][2][0], '0')
+
+    def test_compare_weeks(self):
+        data = analysis.compare_weeks(self.con, scope=['Fresh Food'], store='6216-Main')
+        comparison = viewmodel.weekly_comparison(data)
+        self.assertEqual(data['previous']['start'], '2026-10-04')
+        self.assertEqual(comparison['rows'][0][1:], ['3,164.00', '2,164.00', '-1,000.00', '-31.61%'])
+        self.assertEqual(comparison['rows'][2][1:], ['0.00', '700.00', '+700.00', 'N/A'])
+        self.assertEqual(comparison['rows'][-1][3], '+48.52 pp')
+        sections = {s['title']: s for s in comparison['sections']}
+        bm = sections['Bad merchandise by product (BM)']
+        self.assertEqual(bm['rows'][0][2:], ['0.00', '25.00', '+25.00', '0.00', '700.00', '+700.00'])
+        self.assertEqual(bm['tones'][0], {4: 'bad', 7: 'bad'})
+        self.assertEqual(comparison['summary'], 'Oct 4 to 10, 2026 had higher total sales by PHP 1,000.00.')
+        self.assertIn('Period A: Oct 4 to 10', comparison['coverage'])
+        self.assertIn('Period B: Oct 11 to 17', comparison['coverage'])
+        sales = sections['Sales decreases by product (PHP, top 10)']
+        self.assertEqual(sales['rows'][0][0], 'Stockout Sandwich')
+        self.assertEqual(sales['tones'][0][4], 'bad')
+        self.assertEqual(sections['Categories (PHP)']['rows'][0][3], '-1,000.00')
+        self.assertEqual(sections['BM cost increases by product (PHP, top 10)']['rows'][0][-1], '+700.00')
+        self.assertEqual(sections['Suggested orders after Oct 17, 2026']['rows'][0][:2], ['Fresh Siopao', 'TRIM'])
+        self.assertEqual(len(sections['Day-by-day comparison (PHP)']['rows']), 7)
+        self.assertEqual(analysis.compare_weeks(self.con)['current']['totals']['bmc'], 730)
+
+    def test_weekday_matching_and_reverse_changes(self):
+        data = analysis.compare_weeks(self.con, start='2026-10-03', end='2026-10-09',
+                                      previous_start='2026-10-11', previous_end='2026-10-17')
+        comparison = viewmodel.weekly_comparison(data)
+        sections = {s['title']: s for s in comparison['sections']}
+        daily = sections['Day-by-day comparison (PHP)']['rows']
+        self.assertEqual(daily[6][:2], ['Sat 10/17/26', 'Sat 10/03/26'])
+        self.assertEqual(daily[0][:2], ['Sun 10/11/26', 'Sun 10/04/26'])
+        self.assertEqual(sections['Sales increases by product (PHP, top 10)']['tones'][0][4], 'good')
+        self.assertEqual(sections['BM cost decreases by product (PHP, top 10)']['tones'][0][4], 'good')
+        self.assertNotIn(7, sections['Day-by-day comparison (PHP)']['tones'][0])
+
+    def test_equal_sales_headline(self):
+        data = analysis.compare_weeks(self.con, start='2026-10-16', end='2026-10-16')
+        self.assertEqual(viewmodel.weekly_comparison(data)['summary'], 'Both periods had equal total sales.')
+
+    def test_custom_comparison(self):
+        data = analysis.compare_weeks(self.con, start='2026-10-13', end='2026-10-15',
+                                      previous_start='2026-10-01', previous_end='2026-10-02')
+        comparison = viewmodel.weekly_comparison(data)
+        self.assertEqual(comparison['rows'][0][1:4], ['2,284.00', '2,826.00', '+542.00'])
+        sections = {s['title']: s for s in comparison['sections']}
+        self.assertEqual(comparison['rows'][0][4], '+23.73%')
+        self.assertEqual(len(sections['Day-by-day comparison (PHP)']['rows']), 4)
+        self.assertEqual(sections['Sales decreases by product (PHP per day, top 10)']['rows'][0][-1], '-200.00')
+        self.assertEqual(comparison['rows'][-2][1:4], ['1,142.00', '942.00', '-200.00'])
+        with self.assertRaises(analysis.NoData):
+            analysis.compare_weeks(self.con, previous_start='2026-10-12', previous_end='2026-10-01')
+        with self.assertRaises(analysis.NoData):
+            analysis.compare_weeks(self.con, start='2026-10-12', end='2026-10-01')
+
+    def test_comparison_missing_days(self):
+        for end, days in [('2026-10-10', 3), ('2026-10-07', 0)]:
+            data = analysis.compare_weeks(self.con, end)
+            self.assertEqual(data['previous']['days'], days)
+            report = analysis.analyze(self.con, data['current']['start'], end)
+            self.assertFalse(report['comparable'])
+            comparison = viewmodel.weekly_comparison(data)
+            self.assertIn('Incomplete', comparison['summary'])
+            self.assertFalse(any('by product' in s['title'] for s in comparison['sections']))
+            self.assertTrue(all(row[3:] == ['N/A', 'N/A'] for row in comparison['rows']))
+
     def test_product_detail_and_trends(self):
         D = analysis.product_detail(self.con, '43000002', end='2026-10-17', days=30)
         self.assertEqual(D['tot_units'], 102.0)
@@ -166,6 +245,54 @@ class RouteTests(unittest.TestCase):
         for path in ('/report', '/api/report-rows', '/trends', '/history', '/settings', '/product/39000001', '/report-par.pdf', '/order-list.csv', '/report.csv'):
             resp = self.client.get(path)
             self.assertEqual(resp.status_code, 200, path)
+
+        home = self.client.get('/').get_data(as_text=True)
+        self.assertIn('action="/compare" id="compare-dates"', home)
+        self.assertIn('name="previous_start" value="2026-10-04"', home)
+        for path in ('/', '/report', '/trends'):
+            html = self.client.get(path).get_data(as_text=True)
+            self.assertRegex(html, r'href="/compare(?:\?[^"]*)?"[^>]*>Compare weeks</a>')
+        query = '?end=2026-10-17&cat=Fresh+Food&store=6216-Main'
+        page = self.client.get('/compare' + query)
+        self.assertIn(b'-31.61%', page.data)
+        self.assertIn(b'formaction="/compare.pdf"', page.data)
+        custom = '?start=2026-10-13&end=2026-10-15&previous_start=2026-10-01&previous_end=2026-10-02'
+        custom_page = self.client.get('/compare' + custom)
+        self.assertIn(b'3/3 OR days', custom_page.data)
+        self.assertIn(b'2/2 OR days', custom_page.data)
+        self.assertIn(b'Sales per day', custom_page.data)
+        self.assertIn(b'<h2>Oct 13 to 15, 2026 had higher total sales by PHP 542.00.', custom_page.data)
+        self.assertNotIn(b'in B was', custom_page.data)
+        for label in (b'Oct 1 to 2, 2026', b'Oct 13 to 15, 2026'):
+            for metric in (b'Sales', b'BM cost'):
+                self.assertGreaterEqual(custom_page.data.count(metric + b'<br>' + label), 2)
+        self.assertNotIn(b'Sales A</th>', custom_page.data)
+        custom_pdf = self.client.get('/compare.pdf' + custom)
+        self.assertIn('2026-10-13_to_2026-10-15_vs_2026-10-01_to_2026-10-02',
+                      custom_pdf.headers['Content-Disposition'])
+        pdf = self.client.get('/compare.pdf' + query)
+        self.assertEqual(pdf.mimetype, 'application/pdf')
+        self.assertIn('attachment', pdf.headers['Content-Disposition'])
+        import io
+        import pdfplumber
+        with pdfplumber.open(io.BytesIO(pdf.data)) as document:
+            content = ' '.join(page.extract_text() for page in document.pages)
+            self.assertIn('Bad merchandise by product', content)
+            self.assertIn('Oct 4\u201310', content)
+            self.assertIn('Oct 11\u201317', content)
+            self.assertIn('3,164.00 2,164.00 -1,000.00', content)
+            self.assertIn('-31.61%', content)
+            self.assertIn('Stockout Sandwich', content)
+            for title in ('Categories (PHP)', 'Day-by-day comparison', 'Suggested orders', 'BM cost increases'):
+                self.assertIn(title, content)
+                self.assertIn(title.encode(), page.data)
+
+        with pdfplumber.open(io.BytesIO(custom_pdf.data)) as document:
+            content = document.pages[0].extract_text()
+            self.assertIn('Oct 13 to 15, 2026', content)
+            self.assertIn('Oct 1 to 2, 2026', content)
+            self.assertIn('-200.00', content)
+            self.assertIn('Oct 13 to 15, 2026 had higher total sales by PHP 542.00.', ' '.join(content.split()))
 
         rows_json = self.client.get('/api/report-rows').get_json()
         self.assertTrue(rows_json['ok'])

@@ -5,8 +5,8 @@ import matplotlib
 matplotlib.use('Agg')
 import matplotlib.pyplot as plt
 
-COLORS = {'Hot Meals': '#d9480f', 'Fresh Food': '#2f9e44', 'Crunch Time': '#c58a00'}
-OTHER = '#7590a0'
+COLORS = {'Hot Meals': '#155dc3', 'Fresh Food': '#087d75', 'Crunch Time': '#98630b'}
+OTHER = '#647e9a'
 plt.rcParams.update({'font.family': 'DejaVu Sans', 'font.size': 8, 'axes.spines.top': False, 'axes.spines.right': False})
 
 

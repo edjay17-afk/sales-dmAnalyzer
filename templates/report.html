@@ -1,25 +1,13 @@
 {% extends "base.html" %}
 {% block title %}Analysis {{ A.label }}{% endblock %}
 
-{% block nav %}
-<nav class="nav" aria-label="Sections">
-  <a href="#overview">Overview</a>
-  <a href="#topbm">Top BM</a>
-  <a href="#low">Low wastage</a>
-  <a href="#selling">Top selling</a>
-  <a href="#orders">Orders</a>
-  <span class="nav-sep" aria-hidden="true">|</span>
-  <a href="{{ url_for('trends', end=A.end, cat=A.scope_list, store=store) }}">Trends</a>
-  <a href="{{ url_for('history', store=store) }}">History</a>
-  <a href="{{ url_for('settings_page') }}">Settings</a>
-</nav>
-{% endblock %}
-
 {% block header_actions %}
 <details class="dlmenu" id="dlmenu">
   <summary class="btn sm">Download</summary>
   <div class="dlpanel">
     <a id="dl-pdf" href="{{ url_for('report_pdf', start=A.start, end=A.end, cat=A.scope_list, store=store) }}"><b>Full report</b><span>PDF, charts and tables</span></a>
+    <a href="{{ url_for('compare', end=A.end, cat=A.scope_list, store=store) }}"><b>Compare custom dates</b><span>Choose both periods before downloading</span></a>
+    <a href="{{ url_for('compare_pdf', end=A.end, cat=A.scope_list, store=store) }}"><b>This week vs last week</b><span>PDF, 7 days ending {{ A.end|dfmt }} vs prior 7 days</span></a>
     <a id="dl-par-pdf" href="{{ url_for('report_par_pdf', start=A.start, end=A.end, cat=A.scope_list, store=store) }}"><b>Daily par order sheet</b><span>PDF, Mon–Sun daily split</span></a>
     {% set multi = A.groups|length > 1 %}
     {% for id, ep, name in (('dl-top30-pdf', 'report_top30_pdf', 'Top 30 by category'), ('dl-fast-pdf', 'report_fastmoving_pdf', 'Fast moving by category'), ('dl-products-pdf', 'report_products_pdf', 'All products by category')) %}
@@ -102,17 +90,22 @@
     </div>
   </div>
 
-  <div class="ledger">
-    {% for k in kpis %}
-    <div class="fig">
-      <div class="l">{{ k.label }}</div>
-      <div class="v">{{ k.value }}</div>
-      <div class="s">{{ k.sub }}</div>
-      {% if k.delta %}<div class="delta {{ k.delta.tone }}">{{ k.delta.text }}</div>{% endif %}
+<nav class="report-links" aria-label="Sections">
+  <a href="#overview">Overview</a>
+  <a href="#topbm">Top BM</a>
+  <a href="#low">Low wastage</a>
+  <a href="#selling">Top selling</a>
+  <a href="#orders">Orders</a>
+</nav>
+  <div class="overview-grid">
+    <div class="balance">
+      {% for k in [kpis[2], kpis[0], kpis[3]] %}
+      <div><span>{{ k.label }}</span><strong>{{ k.value }}</strong><small>{{ k.sub }}{% if k.delta %} &middot; {{ k.delta.text }}{% endif %}</small></div>
+      {% endfor %}
     </div>
-    {% endfor %}
+    {% include '_heatmap.html' %}
   </div>
-
+  <p class="writeoff"><b>{{ kpis[1].value }} units written off</b> &middot; {{ kpis[1].sub }}</p>
   <details class="notes" {{ 'open' if A.notes }}>
     <summary>Data notes and assumptions {% if A.notes %}<span class="cnt">{{ A.notes|length }} to check</span>{% endif %}</summary>
     <ul>
@@ -230,7 +223,7 @@
           <tr><td>{{ lbl }}</td>
             <td class="r">{{ (cur|php(0)) if money else (cur|n) }}</td>
             <td class="r dim">{% if pv is not none %}{{ (pv|php(0)) if money else (pv|n) }}{% else %}-{% endif %}</td>
-            <td class="r">{% if pv %}{{ '%+.1f%%'|format(100 * (cur - pv) / pv) }}{% else %}-{% endif %}</td>
+            <td class="r">{% if A.comparable and pv and pv > 0 %}{{ '%+.1f%%'|format(100 * (cur - pv) / pv) }}{% else %}-{% endif %}</td>
             <td class="r dim">{% if bl is not none %}{{ (bl|php(0)) if money else (bl|n) }}{% else %}-{% endif %}</td></tr>
         {% endfor %}
         </tbody></table></div>

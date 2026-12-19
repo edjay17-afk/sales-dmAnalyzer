@@ -148,7 +148,7 @@ class Catalog:
         return self.barcodes.get(code, '')
 
 
-def _sales(con, start, end, cat, store=None):
+def _sales(con, start, end, cat, store=None, *, daily=False):
     r = {}
     for l in db.or_lines(con, start, end, store=store):
         p_raw = cat_prefix(l['cat'])
@@ -157,15 +157,19 @@ def _sales(con, start, end, cat, store=None):
         grp, p = cat.sales_group(l['code'], l['cat'])
         x = r.setdefault(l['code'], {'qty': 0.0, 'amt': 0.0, 'days': set(), 'name': l['name'], 'cat': p, 'group': grp})
         x['qty'] += l['qty']; x['amt'] += l['amt']; x['days'].add(l['date']); x['name'] = l['name']
+        if daily:
+            x.setdefault('daily', defaultdict(float))[l['date']] += l['amt']
     return r
 
 
-def _bm(con, start, end, cat, store=None):
+def _bm(con, start, end, cat, store=None, *, daily=False):
     r = {}
     for l in db.bm_lines(con, start, end, store=store):
         g, p = cat.bm_group(l['code'], l['name'])
         x = r.setdefault(l['code'], {'qty': 0.0, 'cost': 0.0, 'retail': 0.0, 'name': l['name'], 'cat': p, 'group': g})
         x['qty'] += l['qty']; x['cost'] += l['total_cost']; x['retail'] += l['total_retail']
+        if daily:
+            x.setdefault('daily', defaultdict(float))[l['date']] += l['total_cost']
     return r
 
 
@@ -207,7 +211,7 @@ def _sum(tots, groups=None):
     return {k: sum(v[k] for g, v in tots.items() if groups is None or g in groups) for k in keys}
 
 
-def parse_scope(arg, available):
+def parse_scope(arg, available, *, strict=False):
     """arg: None, a string, or a list of strings. Items may be 'all', 'hmff' (Hot Meals + Fresh Food), a category name,
     or a comma list of names. Returns None for all categories, else the set of chosen category names."""
     avail = set(available)
@@ -221,6 +225,8 @@ def parse_scope(arg, available):
         elif t in avail:
             chosen.add(t)
     chosen &= avail
+    if strict and tokens and not chosen and 'all' not in tokens:
+        raise NoData('No matching categories in these date ranges.')
     if not chosen or chosen == avail:
         return None
     return chosen
@@ -565,7 +571,8 @@ def analyze(con, start, end, scope=None, store=None):
     A = {'start': start, 'end': end, 'label': period_label(start, end), 'n_cal': n_cal, 'n': n, 'missing': missing,
          'scope_list': sorted(sel) if sel else [], 'scope_label': scope_label(sel), 'sel': sel, 'all_groups': [(g, t['sales']) for g, t in all_groups],
          'rows': rows, 'tot': tot, 'groups': groups, 'T': T, 'series': series, 'daily': daily_rows, 'base': base, 'base_days': bn,
-         'base_range': (bdates[0], bdates[-1]) if bdates else None, 'prev': prev, 'weekday': weekday, 'weekday_weights': weekday_weights,
+         'base_range': (bdates[0], bdates[-1]) if bdates else None, 'prev': prev,
+         'comparable': bool(prev and prev['days'] == n == n_cal), 'weekday': weekday, 'weekday_weights': weekday_weights,
          'weekday_n': wcount, 'weekday_days': len(wdates), 'notsold': notsold, 'stockouts': stockouts, 'notes': notes,
          'slips': len(slip_ids), 'bm_lines': lines_n, 'cat_prefix_perishable': sorted(perishable_set), 'cfg': cfg, 'store': store,
          'margin_known': sum(1 for r in rows if r['margin_pct'] is not None), 'uncategorized': unc,
@@ -614,9 +621,15 @@ def _bullets(A):
     if rep:
         parts = '; '.join(f"{escape(r['name'])}: {r['bm']:.0f} BM vs {r['sold']:.0f} sold now, {r['base_bm']:.0f} BM vs {r['base_sold']:.0f} sold before" for r in rep)
         out.append(f"<b>Repeat offenders.</b> {parts}.")
-    if A['prev'] and A['prev']['T']['units']:
+    if A['comparable']:
         p = A['prev']['T']
-        out.append(f"<b>Versus the previous {A['n_cal']} days.</b> Units sold {_pct(T['units'] - p['units'], p['units']):+.1f}%, OR sales {_pct(T['sales'] - p['sales'], p['sales']):+.1f}%, {('BM cost ' + format(_pct(T['bmc'] - p['bmc'], p['bmc']), '+.1f') + '%.') if p['bmc'] else 'No BM in the previous period.'}")
+        changes = [f"{label} {_pct(T[key] - p[key], p[key]):+.1f}%"
+                   for key, label in [('sales', 'sales'), ('units', 'units sold'), ('bmc', 'BM cost')]
+                   if p[key] > 0]
+        if changes:
+            out.append(f"<b>Vs. previous {A['n_cal']} days</b> " + ', '.join(changes) + '.')
+    elif A['prev']:
+        out.append('Period changes are unavailable because some daily OR reports are missing.')
     pz = [r for r in rows if r['action'] == 'PAUSE']
     if pz or A['notsold'] or A.get('stockouts'):
         lead = (f"{len(pz)} product(s) sold 0 but were written off: " + ', '.join(escape(r['name']) for r in sorted(pz, key=lambda r: -r['bmcost'])[:3]) + '. ') if pz else ''
@@ -714,6 +727,60 @@ def product_detail(con, code, end=None, days=90, store=None):
         'weekday_avg': weekday_avg, 'bm_slips': [dict(r) for r in bm_rows],
         'avail_groups': avail_groups,
     }
+
+
+def compare_weeks(con, end=None, scope=None, store=None, *, start=None,
+                  previous_start=None, previous_end=None):
+    """Independent inclusive ranges, defaulting to consecutive seven-day periods."""
+    dates = set(db.or_dates(con, store=store))
+    if not dates:
+        raise NoData('No OR sales data on file.')
+    try:
+        end = end or max(dates)
+        start = start or _iso(_d(end) - timedelta(days=6))
+        duration = _d(end) - _d(start)
+        if duration.days < 0:
+            raise NoData('Period B must end on or after its start date.')
+        previous_end = previous_end or _iso(_d(start) - timedelta(days=1))
+        previous_start = previous_start or _iso(_d(previous_end) - duration)
+        if _d(previous_start) > _d(previous_end):
+            raise NoData('Period A must end on or after its start date.')
+    except (ValueError, OverflowError):
+        raise NoData('Choose valid dates for both periods.') from None
+
+    catalog = Catalog(con)
+    periods = []
+    for start, stop in ((start, end), (previous_start, previous_end)):
+        start, stop = _iso(_d(start)), _iso(_d(stop))
+        sales = _sales(con, start, stop, catalog, store, daily=True)
+        bm = _bm(con, start, stop, catalog, store, daily=True)
+        periods.append(dict(start=start, end=stop, label=period_label(start, stop),
+                            length=(_d(stop) - _d(start)).days + 1,
+                            days=sum(start <= d <= stop for d in dates),
+                            groups=_group_tots(sales, bm), sales=sales, bm=bm))
+
+    current, previous = periods
+    available = sorted(set(current['groups']) | set(previous['groups']))
+    sel = parse_scope(scope, available, strict=True)
+    for period in periods:
+        totals = _sum(period['groups'], sel)
+        totals['rate'] = _pct(totals['bmr'], totals['sales']) if totals['sales'] > 0 else None
+        period['totals'] = totals
+        daily = {d: {'sales': 0.0, 'bmc': 0.0} for d in dates if period['start'] <= d <= period['end']}
+        for source, key in [('sales', 'sales'), ('bm', 'bmc')]:
+            for item in _keep(period[source], sel).values():
+                for day, value in item['daily'].items():
+                    # Completed BM slips can exist without that day's OR report.
+                    daily.setdefault(day, {'sales': None, 'bmc': 0.0})[key] += value
+        period['daily'] = daily
+
+    orders = []
+    if current['days'] == current['length'] and (sel is None or sel.intersection(current['groups'])):
+        report = analyze(con, current['start'], current['end'], sorted(sel or []), store)
+        orders = report['rows']
+    return dict(orders=orders, current=current, previous=previous, end=current['end'], store=store,
+                sel=sel, scope_list=sorted(sel or []), scope_label=scope_label(sel),
+                all_groups=[(g, current['groups'].get(g, {}).get('sales', 0)) for g in available])
 
 
 def weekly_trends(con, end=None, weeks=12, scope=None, store=None):

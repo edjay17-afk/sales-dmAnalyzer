@@ -1,0 +1,26 @@
+{% set weekdays = ['Mon','Tue','Wed','Thu','Fri','Sat','Sun'] %}
+<div class="panel heat-card">
+  <div class="heat-head">
+    <h2>Weekday heatmap</h2>
+    <div class="heat-toggle" role="group" aria-label="Heatmap metric">
+      {% for m in heatmap %}<button type="button" data-metric="{{ m.key }}" aria-pressed="{{ 'true' if loop.first else 'false' }}">{{ m.title }}</button>{% endfor %}
+    </div>
+  </div>
+  {% for m in heatmap %}
+  <div data-heat="{{ m.key }}" {% if not loop.first %}hidden{% endif %}>
+    <p>Average {{ m.title|lower }} in PHP on days with sales reports. Darker cells show higher amounts.</p>
+    <div class="heat-scroll">
+      <table aria-label="{{ m.title }} by weekday">
+        <thead><tr><th scope="col">Period</th>{% for day in weekdays %}<th scope="col">{{ day }}</th>{% endfor %}</tr></thead>
+        <tbody>
+        {% for label, cells in m.table %}
+          <tr><th scope="row">{{ label }}</th>{% for value, tone, hint in cells %}<td class="{{ tone }}" title="{{ hint }}">{{ value }}</td>{% endfor %}</tr>
+        {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    <p>Rounded to whole pesos{% if m.peak is not none %} &middot; Highest {{ m.title|lower }}{% if comparison %} in the recent period{% endif %} <b>{{ weekdays[m.peak] }} &middot; {{ m.amount }}</b>{% endif %}</p>
+  </div>
+  {% endfor %}
+  {% if not comparison %}<p class="heat-caption">A dash means no sales report was available for that weekday.</p>{% endif %}
+</div>

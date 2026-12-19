@@ -3,10 +3,12 @@
 
 {% block body %}
 <div class="page-head">
-  <h1>Settings — Stores &amp; Ordering Rules</h1>
-  <p class="verdict-sub">Manage store branches, tune the ordering decision ladder and perishable categories, set SKU exceptions, and update your password.</p>
+  <div class="eyebrow">Administration</div>
+  <h1>Settings</h1>
+  <p class="verdict-sub">Manage stores, order rules, product exceptions and your password.</p>
 </div>
 
+<div class="settings-layout">
 <div class="tabs" role="tablist">
   <button class="tab" role="tab" aria-selected="{{ 'true' if tab == 'stores' else 'false' }}" data-tab="stores">Stores ({{ stores_list|length }})</button>
   <button class="tab" role="tab" aria-selected="{{ 'true' if tab == 'rules' else 'false' }}" data-tab="rules">Ordering Rules</button>
@@ -291,7 +293,7 @@
         </table>
       </div>
 
-      <form method="post" action="{{ url_for('settings_override') }}" class="store-add" style="grid-template-columns: 110px 1fr 80px 90px auto;">
+      <form method="post" action="{{ url_for('settings_override') }}" class="store-add exception-form">
         <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
         <label class="lbl-stack">Item code<input type="text" name="code" placeholder="39850166" required></label>
         <label class="lbl-stack">Rule override
@@ -334,6 +336,7 @@
     </section>
   </div>
 </section>
+</div>
 {% endblock %}
 
 {% block scripts %}

@@ -8,14 +8,14 @@
 
 {% block body %}
 <div class="page-head">
-  <h1>Upload weekly reports</h1>
+  <div class="eyebrow">Store workspace</div><h1>Sales &amp; merchandise</h1>
   <p class="verdict-sub">Add OR Sales Monitor and Bad Merchandise PDFs in any order. Reports are parsed locally and added to your store history.</p>
 </div>
 
 <div class="home-grid">
   <section class="panel" aria-labelledby="upload-h">
     <div class="panel-head">
-      <h2 id="upload-h">Add PDFs</h2>
+      <h2 id="upload-h">Upload reports</h2>
       <span class="panel-meta">OR daily reports &amp; BM slips</span>
     </div>
     <form method="post" action="{{ url_for('upload') }}" enctype="multipart/form-data" id="upform">
@@ -83,9 +83,23 @@
 
     <p class="note">Order suggestions compare each period against the prior baseline window. Re-uploading a day or slip replaces its previous entry.</p>
 
+    {% else %}
+    <p class="note">No data on file yet. Upload your first PDFs on the left to get started.</p>
+    {% endif %}
+  </section>
+</div>
+<div class="twochart home-actions">
     {% if start %}
-    <div class="openbar">
-      <h3>Open report for dates on file</h3>
+    <div class="openbar panel">
+      <h3>Compare two periods</h3>
+      <form method="get" action="{{ url_for('compare') }}" id="compare-dates">
+        {% if store %}<input type="hidden" name="store" value="{{ store }}">{% endif %}
+        {% include '_comparison_dates.html' %}
+        <button class="btn" type="submit">Compare weeks</button>
+      </form>
+    </div>
+    <div class="openbar panel">
+      <h3>Sales &amp; orders</h3>
       <div class="preset-row" id="home-presets">
         <button type="button" class="preset" data-p="7d">Last 7d</button>
         <button type="button" class="preset" data-p="14d">Last 14d</button>
@@ -109,10 +123,6 @@
       <p class="note">{{ 'Pre-filled with the uploaded PDF dates.' if request.args.get('start') else 'Defaults to the latest 7 days with OR data.' }}</p>
     </div>
     {% endif %}
-    {% else %}
-    <p class="note">No data on file yet. Upload your first PDFs on the left to get started.</p>
-    {% endif %}
-  </section>
 </div>
 {% endblock %}
 

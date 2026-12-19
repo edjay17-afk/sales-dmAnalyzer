@@ -1,0 +1,9 @@
+{% for label, prefix, period in [('A', 'previous_', ranges[1]), ('B', '', ranges[0])] %}
+  <label>Period {{ label }} start
+    <input type="date" name="{{ prefix }}start" value="{{ period.start }}" required
+           oninput="this.form.elements['{{ prefix }}end'].min = this.value">
+  </label>
+  <label>Period {{ label }} end
+    <input type="date" name="{{ prefix }}end" value="{{ period.end }}" min="{{ period.start }}" required>
+  </label>
+{% endfor %}
